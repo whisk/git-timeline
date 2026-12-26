@@ -1,0 +1,126 @@
+# git-timeline
+
+A fast, zero-dependency Go CLI for visualizing Git commit activity timelines in your terminal, with built-in timestamp normalization utilities.
+
+```text
+git-timeline  my-project (main)
+Window: 2026-11-30 00:00 .. 2026-12-25 23:45 (4 ISO weeks) [UTC]   Author: you@example.com
+
+Summary
+  Commits:     84 across 18 active day(s) (4.7/day)
+  Date span:   2026-11-30 .. 2026-12-25
+  Peak hour:   21:00-21:59 (19 commits, 22.6%)
+  Peak day:    Wednesday (18 commits, 21.4%)
+
+Hourly Distribution (00-23, UTC)
+  ...
+  19:00  ███████▌                               4    4.8%
+  20:00  ██████████████████████▊               12   14.3%
+  21:00  ████████████████████████████████████  19   22.6%
+  22:00  ██████████████████████████▌           14   16.7%
+  23:00  ███████████▍                           6    7.1%
+
+Day-of-Week Distribution
+  Mon    ████████████████████▏         13   15.5%
+  Tue    █████████████████▏            11   13.1%
+  Wed    ████████████████████████████  18   21.4%
+  ...
+```
+
+## Installation
+
+### Pre-built binaries (Linux & macOS)
+
+Download the latest archive for your platform (`linux`/`darwin`, `amd64`/`arm64`) from [GitHub Releases](https://github.com/whisk/git-timeline/releases), extract `git-timeline`, and place it somewhere on your `PATH` (for example `~/.local/bin` or `/usr/local/bin`).
+
+### With Go
+
+```bash
+go install github.com/whisk/git-timeline@latest
+```
+
+### From source
+
+```bash
+git clone https://github.com/whisk/git-timeline.git
+cd git-timeline
+go build -o ~/.local/bin/git-timeline .
+```
+
+Once `git-timeline` is on your `PATH`, Git automatically exposes it as a subcommand so you can run either `git-timeline` or `git timeline` inside any repository.
+
+## Usage
+
+### Timeline statistics (default)
+
+```bash
+# Show hourly, day-of-week, and weekly commit activity (default: last 4 ISO weeks, git user.email)
+git timeline
+
+# Scan this week only, or an explicit date range
+git timeline --weeks 1
+git timeline --since 2026-10-01 --until 2026-12-31
+
+# Filter by a specific author
+git timeline --author you@example.com
+
+# Render in a specific IANA timezone or disable ANSI colors
+git timeline --tz Europe/London --no-color
+```
+
+### Timestamp normalization (optional)
+
+For repositories where you want commit timestamps normalized outside a configured quiet window (for example, privacy normalization on local branches before publishing), pass `--normalize`:
+
+```bash
+# Preview planned changes (default: last 4 ISO weeks, git user.email) without modifying history
+git timeline --normalize --dry-run
+
+# Scope to the current week only
+git timeline --normalize --weeks 1 --dry-run
+
+# Apply normalization (prompts for confirmation; creates a backup ref automatically)
+git timeline --normalize
+
+# Apply non-interactively
+git timeline --normalize -y
+```
+
+Normalization safety defaults:
+- Uses the exact same selection filters as stats mode: last **4 ISO weeks** (`--weeks 4`, starting Monday `00:00`) and your `git config user.email` unless `--weeks`, `--since`/`--until`, or `--author` is specified.
+- Deterministic placement: `--dry-run` produces the exact timestamps that apply will write, preserving chronological order and same-day boundaries.
+- Refuses to rewrite commits already reachable from `refs/remotes/*` or a detached `HEAD` unless `--force` is passed.
+- Verifies that the rewritten `HEAD` tree is byte-for-byte identical before updating the branch ref, and stores a backup ref at `refs/original/timeline/<branch>-<timestamp>`.
+
+To undo a normalization run:
+
+```bash
+git reset --hard refs/original/timeline/<branch>-<timestamp>
+```
+
+## Flags
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--repo` | `.` | Path to target git repository |
+| `--weeks` | `4` | Number of ISO weeks to scan starting Monday (`1` = this week, `2` = this + previous; exclusive with `--since`/`--until`) |
+| `--since` | — | Start of scan window (`YYYY-MM-DD` or `YYYY-MM-DD HH:MM`; exclusive with `--weeks`) |
+| `--until` | now | End of scan window (`YYYY-MM-DD` or `YYYY-MM-DD HH:MM`; exclusive with `--weeks`) |
+| `--author` | `user.email` | Filter commits by author email (default: `git config user.email`) |
+| `--tz` | Local | IANA timezone override (e.g., `Europe/London`, `America/New_York`) |
+| `--no-color` | `false` | Disable ANSI color output (also respects `NO_COLOR`) |
+| `--normalize` | `false` | Normalize commit timestamps outside the configured quiet window |
+| `-n, --dry-run` | `false` | Preview normalization without modifying git history |
+| `-y, --yes, --non-interactive` | `false` | Skip confirmation prompt when applying normalization |
+| `--window-start` | `08:00` | Start of quiet window for normalization (`HH:MM`) |
+| `--window-end` | `20:00` | End of quiet window for normalization (`HH:MM`) |
+| `--exclude-dates` | `12-25,01-01` | Comma-separated excluded dates (`MM-DD` or `YYYY-MM-DD`) |
+| `--exclude-date` | — | Repeatable extra excluded date (`MM-DD` or `YYYY-MM-DD`) |
+| `-f, --force` | `false` | Allow rewriting already-pushed commits or detached `HEAD` |
+| `--no-backup` | `false` | Skip creating `refs/original/timeline/...` backup ref |
+| `-v, --verbose` | `false` | Show untouched commits in normalization output |
+| `--version` | `false` | Print version and exit |
+
+## License
+
+[MIT](LICENSE)
