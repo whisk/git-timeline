@@ -4,14 +4,15 @@ Guidance for AI coding agents working in `github.com/whisk/git-timeline`.
 
 ## Project Overview
 
-`git-timeline` is a standalone Go CLI (`go 1.24`, standard library only; invokes the system `git` binary on `PATH` via `os/exec`) for inspecting and visualizing Git commit activity timelines in the terminal (hourly 00–23 distribution, day-of-week breakdown, recent weekly buckets, and summary metrics).
+`git-timeline` is a standalone Go CLI (`go 1.24`, standard library only; invokes the system `git` binary on `PATH` via `os/exec`) for inspecting and visualizing Git commit activity timelines in the terminal (compact vertical combined flamegraph-style activity chart of added/removed lines and commits, top committers, and summary metrics).
 
 ## Codebase Layout
 
 - `main.go` — CLI flag parsing, mode dispatch, formatting, interactive confirmation, and exit codes (`0` ok, `1` runtime/git/abort error, `2` flag/input error).
-- `stats.go` — `ComputeTimelineStats` and `RenderTimelineStats` (pure aggregation and ASCII/Unicode bar rendering with optional ANSI color).
+- `stats.go` — `ComputeTimelineStats` and `RenderTimelineStats` (pure aggregation, adaptive time bucketing, vertical combined `+added` / `commits` / `-removed` chart, top committers, and optional ANSI color).
+- `term.go`, `term_linux.go`, `term_darwin.go`, `term_other.go` — Zero-dependency terminal column width autodetection (`TIOCGWINSZ` ioctl + `$COLUMNS` + compact `<40`-column fallback).
 - `schedule.go` — Pure, deterministic timestamp planning (`PlanSchedule`, `placeBatch`, `DateExclusionSet`, `ScheduleConfig`).
-- `git.go` — Low-level Git plumbing wrapper (`GitRepo`): commit loading, remote-ref checks, in-progress operation checks, minimal subgraph topological sort, raw commit object handling (`rewriteRawCommit`), tree verification, backup ref creation (`refs/original/timeline/...`), and atomic CAS `update-ref`.
+- `git.go` — Low-level Git plumbing wrapper (`GitRepo`): commit and `--numstat` loading, remote-ref checks, in-progress operation checks, minimal subgraph topological sort, raw commit object handling (`rewriteRawCommit`), tree verification, backup ref creation (`refs/original/timeline/...`), and atomic CAS `update-ref`.
 - `timeline_test.go` — Unit tests and end-to-end Git repository tests.
 - `.github/workflows/ci.yml` — Runs `go vet` and `go test -race` on Linux and macOS.
 - `.github/workflows/release.yml` — Cross-compiles `linux`/`darwin` (`amd64`/`arm64`) `.tar.gz` releases + `checksums.txt` on `v*` tags.
@@ -42,6 +43,6 @@ go build -o /tmp/git-timeline .
 Tagging and pushing a semantic version triggers `.github/workflows/release.yml` to build and publish Linux and macOS (`amd64` + `arm64`) archives with SHA-256 checksums:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```

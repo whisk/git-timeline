@@ -58,17 +58,33 @@ func TestStartOfISOWeek(t *testing.T) {
 
 func TestComputeAndRenderTimelineStats(t *testing.T) {
 	loc := time.UTC
-	commits := []Commit{
-		makeCommit("a1", mustTime(t, loc, "2026-11-23 10:15:00"), "week 1 mon", true),
-		makeCommit("a2", mustTime(t, loc, "2026-12-02 21:05:00"), "week 2 wed 1", true),
-		makeCommit("a3", mustTime(t, loc, "2026-12-02 21:40:00"), "week 2 wed 2", true),
-		makeCommit("a4", mustTime(t, loc, "2026-12-05 14:00:00"), "week 2 sat", true),
-		makeCommit("a5", mustTime(t, loc, "2026-12-05 15:00:00"), "filtered out", false),
-	}
+	c1 := makeCommit("a1", mustTime(t, loc, "2026-11-23 10:15:00"), "week 1 mon", true)
+	c1.AuthorName, c1.AuthorEmail = "Alex", "alex@example.com"
+	c1.LinesAdded, c1.LinesRemoved = 120, 15
+
+	c2 := makeCommit("a2", mustTime(t, loc, "2026-12-02 21:05:00"), "week 2 wed 1", true)
+	c2.AuthorName, c2.AuthorEmail = "Alex", "alex@users.noreply.github.com" // same name via GitHub web UI merges into Alex
+	c2.LinesAdded, c2.LinesRemoved = 80, 40
+
+	c3 := makeCommit("a3", mustTime(t, loc, "2026-12-02 21:40:00"), "week 2 wed 2", true)
+	c3.AuthorName, c3.AuthorEmail = "Bob", "bob@example.com"
+	c3.LinesAdded, c3.LinesRemoved = 45, 10
+
+	c4 := makeCommit("a4", mustTime(t, loc, "2026-12-05 14:00:00"), "week 2 sat", true)
+	c4.AuthorName, c4.AuthorEmail = "Cara", "cara@example.com"
+	c4.LinesAdded, c4.LinesRemoved = 10, 5
+
+	c5 := makeCommit("a5", mustTime(t, loc, "2026-12-05 15:00:00"), "filtered out", false)
+	c5.LinesAdded, c5.LinesRemoved = 999, 999
+
+	commits := []Commit{c1, c2, c3, c4, c5}
 
 	st := ComputeTimelineStats(commits, loc)
 	if st.TotalCommits != 4 {
 		t.Fatalf("TotalCommits = %d, want 4", st.TotalCommits)
+	}
+	if st.TotalAdded != 255 || st.TotalRemoved != 70 {
+		t.Fatalf("Lines = +%d/-%d, want +255/-70", st.TotalAdded, st.TotalRemoved)
 	}
 	if st.ActiveDays != 3 {
 		t.Fatalf("ActiveDays = %d, want 3", st.ActiveDays)
@@ -79,32 +95,112 @@ func TestComputeAndRenderTimelineStats(t *testing.T) {
 	if st.PeakWeekday != 2 || st.PeakWeekCnt != 2 { // Wed = 2
 		t.Fatalf("PeakWeekday = %d (%d), want 2 (2)", st.PeakWeekday, st.PeakWeekCnt)
 	}
-	if len(st.Weekly) != 2 {
-		t.Fatalf("len(Weekly) = %d, want 2", len(st.Weekly))
+	if len(st.Authors) != 3 || st.Authors[0].Name != "Alex" || st.Authors[0].Commits != 2 {
+		t.Fatalf("unexpected Authors ranking: %+v", st.Authors)
 	}
 
+	// 1. Plain rendering (TermWidth=0 -> compact <40-col plot fallback, TopAuthorsLimit=2, normal notice).
 	var buf bytes.Buffer
 	RenderTimelineStats(&buf, st, RenderOptions{
-		RepoRoot:   "/tmp/demo-repo",
-		Branch:     "main",
-		AuthorDesc: "all authors",
-		WindowDesc: "all history",
-		TZLabel:    "UTC",
-		UseColor:   false,
+		RepoRoot:        "/tmp/demo-repo",
+		Branch:          "main",
+		AuthorDesc:      "all authors",
+		AuthorFiltered:  false,
+		WindowDesc:      "2026-11-23 .. 2026-12-05",
+		WindowStart:     mustTime(t, loc, "2026-11-23 00:00:00"),
+		WindowEnd:       mustTime(t, loc, "2026-12-05 23:59:59"),
+		TZLabel:         "UTC",
+		UseColor:        false,
+		TermWidth:       0,
+		TopAuthorsLimit: 2,
+		NormNotice: NormalizeNotice{
+			Count:      2,
+			NeedsForce: false,
+		},
 	})
 	out := buf.String()
 	for _, want := range []string{
 		"git-timeline " + displayVersion() + "  demo-repo (main)",
-		"Hourly Distribution (00-23, UTC)",
-		"21:00",
-		"Day-of-Week Distribution",
-		"Wednesday (2 commits, 50.0%)",
-		"Recent Weekly Activity",
-		"2026-W48",
-		"2026-W49",
+		"Commits: 4 (3 active days, 1.3/day)   Lines: +255 / -70   Peak: Wed 21:00",
+		"Activity (+added & -removed | commits)",
+		" ├ 2",
+		" ┘ 0",
+		"Top Committers (top 2 of 3)",
+		"Alex",
+		"Bob",
+		"! 2 commit(s) need normalizing (run with --normalize)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("expected output to contain %q, got:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Cara") {
+		t.Errorf("expected 3rd author Cara to be truncated by TopAuthorsLimit=2:\n%s", out)
+	}
+	// Verify low vertical footprint (<= 22 lines).
+	lineCount := len(strings.Split(strings.TrimRight(out, "\n"), "\n"))
+	if lineCount > 22 {
+		t.Errorf("expected compact vertical footprint <= 22 lines, got %d:\n%s", lineCount, out)
+	}
+
+	// 2. Color rendering + AuthorFiltered=true (hides Top Committers) + NeedsForce red notice + narrow TermWidth=44 across 90 days.
+	var colorBuf bytes.Buffer
+	RenderTimelineStats(&colorBuf, st, RenderOptions{
+		RepoRoot:       "/tmp/demo-repo",
+		Branch:         "main",
+		AuthorDesc:     "alex@example.com",
+		AuthorFiltered: true,
+		WindowDesc:     "90 days",
+		WindowStart:    mustTime(t, loc, "2026-09-10 00:00:00"),
+		WindowEnd:      mustTime(t, loc, "2026-12-08 23:59:59"),
+		TZLabel:        "UTC",
+		UseColor:       true,
+		TermWidth:      44,
+		NormNotice: NormalizeNotice{
+			Count:      3,
+			NeedsForce: true,
+			ForceWhy:   "already on remote",
+		},
+	})
+	colorOut := colorBuf.String()
+	if strings.Contains(colorOut, "Top Committers") {
+		t.Errorf("expected Top Committers hidden when AuthorFiltered=true:\n%s", colorOut)
+	}
+	// Verify green upward bars, red downward bars, and bold-red --force notice.
+	for _, wantANSI := range []string{
+		"\033[32m", // green
+		"\033[31m", // red
+		"\033[1;31m! 3 commit(s) need normalizing (--normalize --force required: already on remote)\033[0m",
+	} {
+		if !strings.Contains(colorOut, wantANSI) {
+			t.Errorf("expected ANSI sequence %q in color output:\n%s", wantANSI, colorOut)
+		}
+	}
+
+	// Verify chart lines respect narrow TermWidth=44 when stripped of ANSI escapes.
+	var plainNarrow bytes.Buffer
+	RenderTimelineStats(&plainNarrow, st, RenderOptions{
+		RepoRoot:       "/tmp/demo-repo",
+		Branch:         "main",
+		AuthorDesc:     "alex@example.com",
+		AuthorFiltered: true,
+		WindowDesc:     "90 days",
+		WindowStart:    mustTime(t, loc, "2026-09-10 00:00:00"),
+		WindowEnd:      mustTime(t, loc, "2026-12-08 23:59:59"),
+		TZLabel:        "UTC",
+		UseColor:       false,
+		TermWidth:      44,
+	})
+	inChart := false
+	for _, ln := range strings.Split(plainNarrow.String(), "\n") {
+		if strings.HasPrefix(ln, "Activity ") {
+			inChart = true
+			continue
+		}
+		if inChart && strings.TrimSpace(ln) != "" {
+			if cols := len([]rune(ln)); cols > 44 {
+				t.Errorf("chart line exceeded TermWidth=44 (%d cols): %q", cols, ln)
+			}
 		}
 	}
 }
@@ -475,20 +571,25 @@ func TestEndToEndStatsAndNormalizeWorkflow(t *testing.T) {
 		return time.Date(2026, 12, 5, 23, 30, 0, 0, time.UTC)
 	}
 
-	// Default invocation (--weeks 4, git config user.email = alex@example.com) prints timeline stats for Alex's 4 recent commits without modifying HEAD.
+	// Default invocation (--weeks 4, all authors in stats; normalization notice checks git user.email = alex@example.com)
+	// prints combined activity chart + Top Committers + normalization notice without modifying HEAD.
 	var statsOut, statsErr bytes.Buffer
 	code := runCLI([]string{"--repo", repoDir, "--tz", "UTC"}, strings.NewReader(""), &statsOut, &statsErr, fixedNow)
 	if code != 0 {
 		t.Fatalf("default stats run failed (code %d): %s\n%s", code, statsOut.String(), statsErr.String())
 	}
-	if !strings.Contains(statsOut.String(), "git-timeline "+displayVersion()) {
-		t.Fatalf("expected version header in default stats output:\n%s", statsOut.String())
-	}
-	if !strings.Contains(statsOut.String(), "Hourly Distribution (00-23, UTC)") {
-		t.Fatalf("expected hourly distribution in default output:\n%s", statsOut.String())
-	}
-	if !strings.Contains(statsOut.String(), "Commits:     4 across") {
-		t.Fatalf("expected 4 Alex commits in default 4-week stats output:\n%s", statsOut.String())
+	for _, want := range []string{
+		"git-timeline " + displayVersion(),
+		"Commits: 5 (",
+		"Activity (+added & -removed | commits)",
+		"Top Committers",
+		"Alex",
+		"Bob",
+		"! 3 commit(s) need normalizing (run with --normalize)",
+	} {
+		if !strings.Contains(statsOut.String(), want) {
+			t.Fatalf("expected %q in default stats output:\n%s", want, statsOut.String())
+		}
 	}
 	if gotHead := runGitCmd(t, repoDir, nil, "rev-parse", "HEAD"); gotHead != origHead {
 		t.Fatalf("default stats run modified HEAD")
@@ -499,7 +600,7 @@ func TestEndToEndStatsAndNormalizeWorkflow(t *testing.T) {
 	if code := runCLI([]string{"--version"}, strings.NewReader(""), &verOut, &verErr, fixedNow); code != 0 {
 		t.Fatalf("--version failed: %s", verErr.String())
 	}
-	if !strings.HasPrefix(verOut.String(), "git-timeline ") {
+	if !strings.HasPrefix(verOut.String(), "git-timeline v0.2.") {
 		t.Fatalf("unexpected --version output: %q", verOut.String())
 	}
 
@@ -525,13 +626,19 @@ func TestEndToEndStatsAndNormalizeWorkflow(t *testing.T) {
 		t.Fatalf("unexpected dry-run output:\n%s", dryOut.String())
 	}
 
-	// Filtering explicitly by --author bob@example.com works identically in stats (1 commit) and normalize (1 commit).
+	// Filtering explicitly by --author bob@example.com hides Top Committers and targets Bob in both stats and normalize.
 	var authStatsOut, authStatsErr bytes.Buffer
 	if code := runCLI([]string{"--repo", repoDir, "--tz", "UTC", "--author", "bob@example.com"}, strings.NewReader(""), &authStatsOut, &authStatsErr, fixedNow); code != 0 {
 		t.Fatalf("author stats failed: %s", authStatsErr.String())
 	}
-	if !strings.Contains(authStatsOut.String(), "Commits:     1 across") {
+	if !strings.Contains(authStatsOut.String(), "Commits: 1 (") {
 		t.Fatalf("expected 1 Bob commit in 4-week stats:\n%s", authStatsOut.String())
+	}
+	if strings.Contains(authStatsOut.String(), "Top Committers") {
+		t.Fatalf("expected Top Committers hidden when --author is set:\n%s", authStatsOut.String())
+	}
+	if !strings.Contains(authStatsOut.String(), "! 1 commit(s) need normalizing (run with --normalize)") {
+		t.Fatalf("expected 1 Bob normalization notice:\n%s", authStatsOut.String())
 	}
 	var authNormOut, authNormErr bytes.Buffer
 	if code := runCLI([]string{"--repo", repoDir, "--tz", "UTC", "--normalize", "--dry-run", "--author", "bob@example.com"}, strings.NewReader(""), &authNormOut, &authNormErr, fixedNow); code != 0 {
@@ -583,7 +690,15 @@ func TestEndToEndStatsAndNormalizeWorkflow(t *testing.T) {
 		t.Fatalf("commit outside 4-week window was rewritten unexpectedly")
 	}
 
-	// Re-running --normalize --dry-run now reports 0 changes.
+	// Re-running stats and --normalize --dry-run now reports 0 changes needed.
+	var postStatsOut, postStatsErr bytes.Buffer
+	if code := runCLI([]string{"--repo", repoDir, "--tz", "UTC"}, strings.NewReader(""), &postStatsOut, &postStatsErr, fixedNow); code != 0 {
+		t.Fatalf("post-apply stats failed: %s", postStatsErr.String())
+	}
+	if strings.Contains(postStatsOut.String(), "need normalizing") {
+		t.Fatalf("expected no normalization notice after apply, got:\n%s", postStatsOut.String())
+	}
+
 	var verifyOut, verifyErr bytes.Buffer
 	code = runCLI([]string{"--repo", repoDir, "--tz", "UTC", "--normalize", "--dry-run"}, strings.NewReader(""), &verifyOut, &verifyErr, fixedNow)
 	if code != 0 {
@@ -607,9 +722,17 @@ func TestEndToEndStatsAndNormalizeWorkflow(t *testing.T) {
 		t.Fatalf("backup ref %s points to %s, want %s", backupRef, gotBackup, origHead)
 	}
 
-	// Restore original HEAD, push to origin, and verify push-guard blocks without --force.
+	// Restore original HEAD, push to origin, and verify stats notice specifies --force is required!
 	runGitCmd(t, repoDir, nil, "reset", "--hard", backupRef)
 	runGitCmd(t, repoDir, nil, "push", "origin", "main")
+
+	var pushedStatsOut, pushedStatsErr bytes.Buffer
+	if code := runCLI([]string{"--repo", repoDir, "--tz", "UTC"}, strings.NewReader(""), &pushedStatsOut, &pushedStatsErr, fixedNow); code != 0 {
+		t.Fatalf("pushed stats failed: %s", pushedStatsErr.String())
+	}
+	if !strings.Contains(pushedStatsOut.String(), "! 3 commit(s) need normalizing (--normalize --force required: already on remote)") {
+		t.Fatalf("expected --force notice when commits are already pushed, got:\n%s", pushedStatsOut.String())
+	}
 
 	var guardOut, guardErr bytes.Buffer
 	code = runCLI([]string{"--repo", repoDir, "--tz", "UTC", "--normalize", "--non-interactive"}, strings.NewReader(""), &guardOut, &guardErr, fixedNow)
@@ -1244,9 +1367,9 @@ func TestWeeksFlagScanningAndExclusivity(t *testing.T) {
 		weeks       string
 		wantCommits string
 	}{
-		{"1", "Commits:     1 across"},
-		{"2", "Commits:     3 across"},
-		{"3", "Commits:     4 across"},
+		{"1", "Commits: 1 ("},
+		{"2", "Commits: 3 ("},
+		{"3", "Commits: 4 ("},
 	} {
 		var outB, errB bytes.Buffer
 		if code := runCLI([]string{"--repo", repoDir, "--tz", "UTC", "--weeks", tc.weeks}, strings.NewReader(""), &outB, &errB, fixedNow); code != 0 {
@@ -1273,5 +1396,55 @@ func TestWeeksFlagScanningAndExclusivity(t *testing.T) {
 		if !strings.Contains(outB.String(), tc.wantPlanned) {
 			t.Fatalf("normalize --weeks %s missing %q in:\n%s", tc.weeks, tc.wantPlanned, outB.String())
 		}
+	}
+}
+
+func TestLoadCommitsNumstatAndDetachedForceNotice(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "numstatrepo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, repoDir, nil, "init", "-b", "main")
+	runGitCmd(t, repoDir, nil, "config", "user.name", "Alex")
+	runGitCmd(t, repoDir, nil, "config", "user.email", "alex@example.com")
+
+	// Commit 1: 4 lines added, 0 removed.
+	commitFile(t, repoDir, "code.txt", "l1\nl2\nl3\nl4\n", "add 4 lines", "Alex", "alex@example.com", "2026-12-01 21:00:00 +0000")
+	// Commit 2 (in-window): replace 2 lines and add 1 -> +3 / -2.
+	head := commitFile(t, repoDir, "code.txt", "l1\nnew2\nnew3\nl4\nl5\n", "edit lines daytime", "Alex", "alex@example.com", "2026-12-02 14:00:00 +0000")
+
+	repo, err := OpenGitRepo(repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commits, err := repo.LoadCommits(time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commits) != 2 {
+		t.Fatalf("len(commits) = %d, want 2", len(commits))
+	}
+	if commits[0].LinesAdded != 4 || commits[0].LinesRemoved != 0 {
+		t.Fatalf("commit 0 numstat = +%d/-%d, want +4/-0", commits[0].LinesAdded, commits[0].LinesRemoved)
+	}
+	if commits[1].LinesAdded != 3 || commits[1].LinesRemoved != 2 {
+		t.Fatalf("commit 1 numstat = +%d/-%d, want +3/-2", commits[1].LinesAdded, commits[1].LinesRemoved)
+	}
+
+	// Detach HEAD and verify default stats reports --force required due to detached HEAD.
+	runGitCmd(t, repoDir, nil, "checkout", "--detach", head)
+	fixedNow := func() time.Time {
+		return time.Date(2026, 12, 5, 22, 0, 0, 0, time.UTC)
+	}
+	var outB, errB bytes.Buffer
+	if code := runCLI([]string{"--repo", repoDir, "--tz", "UTC"}, strings.NewReader(""), &outB, &errB, fixedNow); code != 0 {
+		t.Fatalf("detached stats failed: %s", errB.String())
+	}
+	if !strings.Contains(outB.String(), "Lines: +7 / -2") {
+		t.Fatalf("expected aggregated +7 / -2 diffstat in output:\n%s", outB.String())
+	}
+	if !strings.Contains(outB.String(), "! 1 commit(s) need normalizing (--normalize --force required: detached HEAD)") {
+		t.Fatalf("expected detached HEAD --force notice in output:\n%s", outB.String())
 	}
 }

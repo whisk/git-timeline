@@ -20,6 +20,8 @@ type Commit struct {
 	CommitterEmail string
 	CommitterDate  time.Time
 	Subject        string
+	LinesAdded     int
+	LinesRemoved   int
 
 	// Eligibility flags set before analysis or scheduling.
 	InRange       bool

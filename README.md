@@ -3,28 +3,24 @@
 A fast Go CLI (zero external Go dependencies) for visualizing Git commit activity timelines in your terminal, with built-in timestamp normalization utilities.
 
 ```text
-git-timeline v0.1.0  my-project (main)
-Window: 2026-11-30 00:00 .. 2026-12-25 23:45 (4 ISO weeks) [UTC]   Author: you@example.com
+git-timeline v0.2.0  my-project (main)
+Window: 2026-11-30 00:00 .. 2026-12-26 21:15 (4 ISO weeks) [UTC]   Author: all authors
+  Commits: 42 (14 active days, 3.0/day)   Lines: +2.4k / -680   Peak: Wed 21:00
 
-Summary
-  Commits:     84 across 18 active day(s) (4.7/day)
-  Date span:   2026-11-30 .. 2026-12-25
-  Peak hour:   21:00-21:59 (19 commits, 22.6%)
-  Peak day:    Wednesday (18 commits, 21.4%)
+Activity (+added & -removed | commits)
+   +840 ┤       ▃▄                ██ ├ 6
+        │    ▆▅ ██          ▂▃    ██ │
+        │ ▃▂ ██ ██    ▂▂    ██ ▆▅ ██ │
+      + │ ██ ██ ██    ██    ██ ██ ██ │
+      0 ┼ ── ── ── ── ── ── ── ── ── ┘ 0
+      - │ █  ▀  █     ▔     ▀  ▀  █
+        │ ▀     █                 █
+   -310 ┤       ▔                 ▀
+          11-30      12-13      12-26
 
-Hourly Distribution (00-23, UTC)
-  ...
-  19:00  ███████▌                               4    4.8%
-  20:00  ██████████████████████▊               12   14.3%
-  21:00  ████████████████████████████████████  19   22.6%
-  22:00  ██████████████████████████▌           14   16.7%
-  23:00  ███████████▍                           6    7.1%
-
-Day-of-Week Distribution
-  Mon    ████████████████████▏         13   15.5%
-  Tue    █████████████████▏            11   13.1%
-  Wed    ████████████████████████████  18   21.4%
-  ...
+Top Committers
+  Alex Svetkin        ████████████   28 (67%)  +1.8k / -490
+  Jane Doe            ██████         14 (33%)  +610 / -190
 ```
 
 ## Installation
@@ -55,15 +51,17 @@ Once `git-timeline` is on your `PATH`, Git automatically exposes it as a subcomm
 
 ### Timeline statistics (default)
 
+Chart width adapts automatically to your terminal (falling back to a compact `<40`-column chart when piped or non-interactive).
+
 ```bash
-# Show hourly, day-of-week, and weekly commit activity (default: last 4 ISO weeks, git user.email)
+# Show combined activity chart (+added, commits, -removed) and top committers (last 4 ISO weeks)
 git timeline
 
 # Scan this week only, or an explicit date range
 git timeline --weeks 1
 git timeline --since 2026-10-01 --until 2026-12-31
 
-# Filter by a specific author
+# Filter by a specific author (hides Top Committers breakdown)
 git timeline --author you@example.com
 
 # Render in a specific IANA timezone or disable ANSI colors
@@ -89,7 +87,7 @@ git timeline --normalize -y
 ```
 
 Normalization safety defaults:
-- Uses the exact same selection filters as stats mode: last **4 ISO weeks** (`--weeks 4`, starting Monday `00:00`) and your `git config user.email` unless `--weeks`, `--since`/`--until`, or `--author` is specified.
+- Scans the last **4 ISO weeks** (`--weeks 4`, starting Monday `00:00`) unless `--weeks` or `--since`/`--until` is specified, and targets your `git config user.email` unless `--author` is set.
 - Deterministic placement: `--dry-run` produces the exact timestamps that apply will write, preserving chronological order and same-day boundaries.
 - Refuses to rewrite commits already reachable from `refs/remotes/*` or a detached `HEAD` unless `--force` is passed.
 - Verifies that the rewritten `HEAD` tree is byte-for-byte identical before updating the branch ref, and stores a backup ref at `refs/original/timeline/<branch>-<timestamp>`.
@@ -108,7 +106,8 @@ git reset --hard refs/original/timeline/<branch>-<timestamp>
 | `--weeks` | `4` | Number of ISO weeks to scan starting Monday (`1` = this week, `2` = this + previous; exclusive with `--since`/`--until`) |
 | `--since` | — | Start of scan window (`YYYY-MM-DD` or `YYYY-MM-DD HH:MM`; exclusive with `--weeks`) |
 | `--until` | now | End of scan window (`YYYY-MM-DD` or `YYYY-MM-DD HH:MM`; exclusive with `--weeks`) |
-| `--author` | `user.email` | Filter commits by author email (default: `git config user.email`) |
+| `--author` | all (stats) / `user.email` (normalize) | Filter commits by author email |
+| `--top` | `5` | Maximum number of top committers to display when `--author` is not set |
 | `--tz` | Local | IANA timezone override (e.g., `Europe/London`, `America/New_York`) |
 | `--no-color` | `false` | Disable ANSI color output (also respects `NO_COLOR`) |
 | `--normalize` | `false` | Normalize commit timestamps outside the configured quiet window |

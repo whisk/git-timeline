@@ -136,15 +136,16 @@ func (r *GitRepo) CheckInProgressOperation() error {
 	return nil
 }
 
-// LoadCommits loads commits reachable from HEAD in topological order (oldest -> newest).
+// LoadCommits loads commits reachable from HEAD in topological order (oldest -> newest),
+// including per-commit added/removed line counts via --numstat.
 // If loadSince is non-zero, it passes a buffered --since to git log for performance while still
 // capturing boundary commits cleanly.
 func (r *GitRepo) LoadCommits(loadSince time.Time) ([]Commit, error) {
-	// Format fields separated by ASCII US (0x1f), records terminated by NUL (0x00).
+	// Each commit emits: \x00<9 fields separated by \x1f>\x00<optional numstat lines>
 	// %H: hash, %P: parents, %an: author name, %ae: author email, %at: author unix,
 	// %cn: committer name, %ce: committer email, %ct: committer unix, %s: subject
-	const format = "%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%cn%x1f%ce%x1f%ct%x1f%s%x00"
-	args := []string{"log", "--reverse", "--topo-order", "--format=" + format}
+	const format = "%x00%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%cn%x1f%ce%x1f%ct%x1f%s%x00"
+	args := []string{"log", "--reverse", "--topo-order", "--numstat", "--format=" + format}
 	if !loadSince.IsZero() {
 		// Subtract 48h buffer to catch any out-of-order committer/author dates near the start boundary.
 		bufSince := loadSince.Add(-48 * time.Hour)
@@ -158,13 +159,15 @@ func (r *GitRepo) LoadCommits(loadSince time.Time) ([]Commit, error) {
 	}
 
 	var commits []Commit
-	records := bytes.Split(raw, []byte{0})
-	for _, rec := range records {
-		rec = bytes.TrimLeft(rec, "\r\n")
-		if len(rec) == 0 {
+	segments := bytes.Split(raw, []byte{0})
+	// segments[0] is empty prefix before the first \x00;
+	// odd segments are commit headers, even segments are following numstat blocks.
+	for idx := 1; idx < len(segments); idx += 2 {
+		hdr := bytes.TrimLeft(segments[idx], "\r\n")
+		if len(hdr) == 0 {
 			continue
 		}
-		fields := strings.Split(string(rec), "\x1f")
+		fields := strings.Split(string(hdr), "\x1f")
 		if len(fields) < 9 {
 			continue
 		}
@@ -180,6 +183,10 @@ func (r *GitRepo) LoadCommits(loadSince time.Time) ([]Commit, error) {
 		if p := strings.TrimSpace(fields[1]); p != "" {
 			parents = strings.Fields(p)
 		}
+		var added, removed int
+		if idx+1 < len(segments) {
+			added, removed = parseNumstatBlock(segments[idx+1])
+		}
 		commits = append(commits, Commit{
 			Hash:           fields[0],
 			Parents:        parents,
@@ -190,9 +197,35 @@ func (r *GitRepo) LoadCommits(loadSince time.Time) ([]Commit, error) {
 			CommitterEmail: fields[6],
 			CommitterDate:  time.Unix(ct, 0),
 			Subject:        fields[8],
+			LinesAdded:     added,
+			LinesRemoved:   removed,
 		})
 	}
 	return commits, nil
+}
+
+func parseNumstatBlock(raw []byte) (addedTotal, removedTotal int) {
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "\t", 3)
+		if len(parts) < 2 {
+			continue
+		}
+		if parts[0] != "-" {
+			if a, err := strconv.Atoi(parts[0]); err == nil && a > 0 {
+				addedTotal += a
+			}
+		}
+		if parts[1] != "-" {
+			if d, err := strconv.Atoi(parts[1]); err == nil && d > 0 {
+				removedTotal += d
+			}
+		}
+	}
+	return addedTotal, removedTotal
 }
 
 // RemoteRefsContaining returns remote tracking refs (refs/remotes/*) that already contain

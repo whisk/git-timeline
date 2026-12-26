@@ -13,12 +13,12 @@ import (
 )
 
 // version can be overridden at build time via -ldflags "-X main.version=...".
-var version = "0.1.0"
+var version = "0.2.0"
 
 func displayVersion() string {
 	v := strings.TrimSpace(version)
 	if v == "" {
-		return "v0.1.0"
+		return "v0.2.0"
 	}
 	if !strings.HasPrefix(v, "v") {
 		return "v" + v
@@ -48,6 +48,7 @@ type cliOptions struct {
 	noColor        bool
 	weeks          int
 	weeksSet       bool
+	topAuthors     int
 	normalize      bool
 	dryRun         bool
 	nonInteractive bool
@@ -77,7 +78,8 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer, nowFn func
 	fs.BoolVar(&opts.showVersion, "version", false, "Print version and exit")
 	fs.BoolVar(&opts.noColor, "no-color", false, "Disable ANSI color output")
 	fs.IntVar(&opts.weeks, "weeks", 4, "Number of ISO weeks to scan starting Monday (1 = this week, 2 = this + previous; exclusive with --since/--until)")
-	fs.StringVar(&opts.author, "author", "", "Filter commits by author email (default: git config user.email)")
+	fs.IntVar(&opts.topAuthors, "top", 5, "Maximum number of top committers to display when --author is not set")
+	fs.StringVar(&opts.author, "author", "", "Filter commits by author email (default: all in stats, git user.email in --normalize)")
 	fs.StringVar(&opts.sinceStr, "since", "", "Start of scan window (YYYY-MM-DD or 'YYYY-MM-DD HH:MM'; exclusive with --weeks)")
 	fs.StringVar(&opts.untilStr, "until", "", "End of scan window (YYYY-MM-DD or 'YYYY-MM-DD HH:MM'; exclusive with --weeks)")
 	fs.StringVar(&opts.tzName, "tz", "", "IANA timezone name (e.g. Europe/London, America/New_York; default: local)")
@@ -105,8 +107,8 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer, nowFn func
 Usage:
   git-timeline [flags]
 
-By default, prints an ASCII timeline summary of commit activity on the current
-branch (hourly 00-23 distribution, day-of-week breakdown, and weekly trend).
+By default, prints a compact vertical activity chart (+added lines, commits,
+-removed lines) and top committers on the current branch.
 
 Flags:
 `, displayVersion())
@@ -140,6 +142,11 @@ Examples:
 		return 0
 	}
 
+	if opts.topAuthors < 1 {
+		fmt.Fprintf(stderr, "error: --top must be at least 1 (got %d)\n", opts.topAuthors)
+		return 2
+	}
+
 	loc := time.Local
 	if opts.tzName != "" {
 		loaded, err := time.LoadLocation(opts.tzName)
@@ -158,15 +165,62 @@ Examples:
 		return 2
 	}
 
+	cfg, err := buildScheduleConfig(opts, loc, now)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 2
+	}
+
 	if opts.normalize {
-		return runNormalize(opts, sel, loc, now, stdin, stdout, stderr)
+		return runNormalize(opts, sel, cfg, loc, now, stdin, stdout, stderr)
 	}
 	if opts.dryRun {
 		fmt.Fprintf(stderr, "error: --dry-run is only used with --normalize\n")
 		return 2
 	}
 
-	return runStats(opts, sel, loc, now, stdout, stderr)
+	return runStats(opts, sel, cfg, loc, now, stdout, stderr)
+}
+
+func buildScheduleConfig(opts cliOptions, loc *time.Location, now time.Time) (ScheduleConfig, error) {
+	wsH, wsM, err := parseHHMM(opts.windowStartStr)
+	if err != nil {
+		return ScheduleConfig{}, fmt.Errorf("--window-start: %w", err)
+	}
+	weH, weM, err := parseHHMM(opts.windowEndStr)
+	if err != nil {
+		return ScheduleConfig{}, fmt.Errorf("--window-end: %w", err)
+	}
+	if wsH*60+wsM >= weH*60+weM {
+		return ScheduleConfig{}, fmt.Errorf("--window-start (%s) must be earlier than --window-end (%s)", opts.windowStartStr, opts.windowEndStr)
+	}
+	if weH*60+weM >= 23*60+59 {
+		return ScheduleConfig{}, fmt.Errorf("--window-end (%s) must leave room before 23:59", opts.windowEndStr)
+	}
+
+	var excludedEntries []string
+	if strings.TrimSpace(opts.excludeStr) != "" {
+		for _, p := range strings.Split(opts.excludeStr, ",") {
+			if s := strings.TrimSpace(p); s != "" {
+				excludedEntries = append(excludedEntries, s)
+			}
+		}
+	}
+	excludedEntries = append(excludedEntries, opts.excludeDates...)
+	excludedDates, err := ParseExcludedDates(excludedEntries)
+	if err != nil {
+		return ScheduleConfig{}, err
+	}
+
+	return ScheduleConfig{
+		Location:        loc,
+		Now:             now,
+		WindowStartHour: wsH,
+		WindowStartMin:  wsM,
+		WindowEndHour:   weH,
+		WindowEndMin:    weM,
+		ExcludedDates:   excludedDates,
+	}, nil
 }
 
 type selectionFilter struct {
@@ -263,27 +317,33 @@ func loadFilteredCommits(repo *GitRepo, sel selectionFilter) ([]Commit, error) {
 		inStart := !sel.hasSince || !c.AuthorDate.Before(sel.since)
 		inEnd := !c.AuthorDate.After(sel.until)
 		c.InRange = inStart && inEnd
-		c.AuthorMatches = strings.EqualFold(strings.TrimSpace(c.AuthorEmail), sel.targetAuthor)
+		if sel.targetAuthor == "" {
+			c.AuthorMatches = true
+		} else {
+			c.AuthorMatches = strings.EqualFold(strings.TrimSpace(c.AuthorEmail), sel.targetAuthor)
+		}
 	}
 	return commits, nil
 }
 
-func runStats(opts cliOptions, sel selectionFilter, loc *time.Location, now time.Time, stdout, stderr io.Writer) int {
+func runStats(opts cliOptions, sel selectionFilter, cfg ScheduleConfig, loc *time.Location, now time.Time, stdout, stderr io.Writer) int {
 	repo, err := OpenGitRepo(opts.repoPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
 
-	_, branchShort, _, err := repo.CurrentBranch()
+	_, branchShort, detached, err := repo.CurrentBranch()
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
 
-	if err := resolveAuthor(repo, &sel); err != nil {
-		fmt.Fprintf(stderr, "error: %v\n", err)
-		return 1
+	authorFiltered := sel.targetAuthor != ""
+	if authorFiltered {
+		sel.authorDesc = sel.targetAuthor
+	} else {
+		sel.authorDesc = "all authors"
 	}
 
 	commits, err := loadFilteredCommits(repo, sel)
@@ -293,56 +353,67 @@ func runStats(opts cliOptions, sel selectionFilter, loc *time.Location, now time
 	}
 
 	st := ComputeTimelineStats(commits, loc)
+
+	// Check if any commits (for --author, or git config user.email by default) need normalizing.
+	var normNotice NormalizeNotice
+	normAuthor := sel.targetAuthor
+	if normAuthor == "" {
+		normAuthor = repo.UserEmail()
+	}
+	if normAuthor != "" {
+		normCommits := make([]Commit, len(commits))
+		copy(normCommits, commits)
+		for i := range normCommits {
+			normCommits[i].AuthorMatches = strings.EqualFold(strings.TrimSpace(normCommits[i].AuthorEmail), normAuthor)
+		}
+		plan := PlanSchedule(normCommits, cfg)
+		if len(plan.Changes) > 0 {
+			modHashes := make([]string, len(plan.Changes))
+			for i, ch := range plan.Changes {
+				modHashes[i] = ch.Commit.Hash
+			}
+			remoteRefs, _ := repo.RemoteRefsContaining(modHashes)
+			hasRemote := len(remoteRefs) > 0
+			var reasons []string
+			if detached {
+				reasons = append(reasons, "detached HEAD")
+			}
+			if hasRemote {
+				reasons = append(reasons, "already on remote")
+			}
+			normNotice = NormalizeNotice{
+				Count:      len(plan.Changes),
+				NeedsForce: detached || hasRemote,
+				ForceWhy:   strings.Join(reasons, ", "),
+			}
+		}
+	}
+
 	tzLabel, _ := now.Zone()
 	useColor := !opts.noColor && isTerminal(stdout) && os.Getenv("NO_COLOR") == ""
+	var winStart time.Time
+	if sel.hasSince {
+		winStart = sel.since
+	}
 
 	RenderTimelineStats(stdout, st, RenderOptions{
-		RepoRoot:   repo.Root,
-		Branch:     branchShort,
-		AuthorDesc: sel.authorDesc,
-		WindowDesc: sel.windowDesc,
-		TZLabel:    tzLabel,
-		UseColor:   useColor,
-		MaxWeeks:   sel.maxWeeks,
+		RepoRoot:        repo.Root,
+		Branch:          branchShort,
+		AuthorDesc:      sel.authorDesc,
+		AuthorFiltered:  authorFiltered,
+		WindowDesc:      sel.windowDesc,
+		WindowStart:     winStart,
+		WindowEnd:       sel.until,
+		TZLabel:         tzLabel,
+		UseColor:        useColor,
+		TermWidth:       detectTerminalWidth(stdout),
+		TopAuthorsLimit: opts.topAuthors,
+		NormNotice:      normNotice,
 	})
 	return 0
 }
 
-func runNormalize(opts cliOptions, sel selectionFilter, loc *time.Location, now time.Time, stdin io.Reader, stdout, stderr io.Writer) int {
-	wsH, wsM, err := parseHHMM(opts.windowStartStr)
-	if err != nil {
-		fmt.Fprintf(stderr, "error: --window-start: %v\n", err)
-		return 2
-	}
-	weH, weM, err := parseHHMM(opts.windowEndStr)
-	if err != nil {
-		fmt.Fprintf(stderr, "error: --window-end: %v\n", err)
-		return 2
-	}
-	if wsH*60+wsM >= weH*60+weM {
-		fmt.Fprintf(stderr, "error: --window-start (%s) must be earlier than --window-end (%s)\n", opts.windowStartStr, opts.windowEndStr)
-		return 2
-	}
-	if weH*60+weM >= 23*60+59 {
-		fmt.Fprintf(stderr, "error: --window-end (%s) must leave room before 23:59\n", opts.windowEndStr)
-		return 2
-	}
-
-	var excludedEntries []string
-	if strings.TrimSpace(opts.excludeStr) != "" {
-		for _, p := range strings.Split(opts.excludeStr, ",") {
-			if s := strings.TrimSpace(p); s != "" {
-				excludedEntries = append(excludedEntries, s)
-			}
-		}
-	}
-	excludedEntries = append(excludedEntries, opts.excludeDates...)
-	excludedDates, err := ParseExcludedDates(excludedEntries)
-	if err != nil {
-		fmt.Fprintf(stderr, "error: %v\n", err)
-		return 2
-	}
-
+func runNormalize(opts cliOptions, sel selectionFilter, cfg ScheduleConfig, loc *time.Location, now time.Time, stdin io.Reader, stdout, stderr io.Writer) int {
 	repo, err := OpenGitRepo(opts.repoPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
@@ -366,16 +437,6 @@ func runNormalize(opts cliOptions, sel selectionFilter, loc *time.Location, now 
 		return 1
 	}
 
-	cfg := ScheduleConfig{
-		Location:        loc,
-		Now:             now,
-		WindowStartHour: wsH,
-		WindowStartMin:  wsM,
-		WindowEndHour:   weH,
-		WindowEndMin:    weM,
-		ExcludedDates:   excludedDates,
-	}
-
 	plan := PlanSchedule(commits, cfg)
 
 	tzLabel, _ := now.Zone()
@@ -384,7 +445,7 @@ func runNormalize(opts cliOptions, sel selectionFilter, loc *time.Location, now 
 	fmt.Fprintf(stdout, "Range:  %s [%s]\n", sel.windowDesc, tzLabel)
 	fmt.Fprintf(stdout, "Author: %s\n", sel.authorDesc)
 	fmt.Fprintf(stdout, "Window: Mon-Fri %02d:%02d-%02d:%02d (excluded: %s)\n",
-		wsH, wsM, weH, weM, formatExcludedDateList(excludedDates))
+		cfg.WindowStartHour, cfg.WindowStartMin, cfg.WindowEndHour, cfg.WindowEndMin, formatExcludedDateList(cfg.ExcludedDates))
 
 	if len(plan.Changes) == 0 {
 		if opts.verbose {
