@@ -1,6 +1,6 @@
 # git-timeline
 
-A fast, zero-dependency Go CLI for visualizing Git commit activity timelines in your terminal, with built-in timestamp normalization utilities.
+A fast Go CLI (zero external Go dependencies) for visualizing Git commit activity timelines in your terminal, with built-in timestamp normalization utilities.
 
 ```text
 git-timeline v0.1.0  my-project (main)
@@ -29,9 +29,11 @@ Day-of-Week Distribution
 
 ## Installation
 
+Requires `git` installed and available on your `PATH`.
+
 ### Pre-built binaries (Linux & macOS)
 
-Download the latest archive for your platform (`linux`/`darwin`, `amd64`/`arm64`) from [GitHub Releases](https://github.com/whisk/git-timeline/releases), extract `git-timeline`, and place it somewhere on your `PATH` (for example `~/.local/bin` or `/usr/local/bin`).
+Download the latest archive for your platform (`darwin_arm64` for macOS Apple Silicon, `darwin_amd64` for macOS Intel, `linux_amd64`, or `linux_arm64`) from [GitHub Releases](https://github.com/whisk/git-timeline/releases), extract `git-timeline`, and place it somewhere on your `PATH` (for example `~/.local/bin` or `/usr/local/bin`).
 
 ### With Go
 

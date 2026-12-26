@@ -4,7 +4,7 @@ Guidance for AI coding agents working in `github.com/whisk/git-timeline`.
 
 ## Project Overview
 
-`git-timeline` is a standalone, zero-dependency Go CLI (`go 1.24`, standard library only) for inspecting and visualizing Git commit activity timelines in the terminal (hourly 00–23 distribution, day-of-week breakdown, recent weekly buckets, and summary metrics).
+`git-timeline` is a standalone Go CLI (`go 1.24`, standard library only; invokes the system `git` binary on `PATH` via `os/exec`) for inspecting and visualizing Git commit activity timelines in the terminal (hourly 00–23 distribution, day-of-week breakdown, recent weekly buckets, and summary metrics).
 
 ## Codebase Layout
 
@@ -18,7 +18,7 @@ Guidance for AI coding agents working in `github.com/whisk/git-timeline`.
 
 ## Engineering Conventions
 
-- **Zero external dependencies**: Keep `go.mod` free of third-party dependencies unless explicitly requested.
+- **Zero external Go dependencies**: Keep `go.mod` free of third-party packages unless explicitly requested; interact with repositories through the `git` CLI (`os/exec`) in `git.go`.
 - **Keep public copy focused**: User-facing CLI help, flag names, output labels, comments, and docs should stay concise and focused on commit timeline analytics.
 - **Preserve safety invariants**:
   - Default execution must remain strictly read-only.
