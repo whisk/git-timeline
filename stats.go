@@ -151,7 +151,7 @@ func RenderTimelineStats(w io.Writer, st TimelineStats, opts RenderOptions) {
 		repoName = opts.RepoRoot
 	}
 
-	fmt.Fprintf(w, "%sgit-timeline%s  %s%s (%s)%s\n", p.bold, p.reset, p.cyan, repoName, opts.Branch, p.reset)
+	fmt.Fprintf(w, "%sgit-timeline %s%s  %s%s (%s)%s\n", p.bold, displayVersion(), p.reset, p.cyan, repoName, opts.Branch, p.reset)
 	fmt.Fprintf(w, "%sWindow:%s %s [%s]   %sAuthor:%s %s\n",
 		p.dim, p.reset, opts.WindowDesc, opts.TZLabel,
 		p.dim, p.reset, opts.AuthorDesc,

@@ -94,7 +94,7 @@ func TestComputeAndRenderTimelineStats(t *testing.T) {
 	})
 	out := buf.String()
 	for _, want := range []string{
-		"git-timeline  demo-repo (main)",
+		"git-timeline " + displayVersion() + "  demo-repo (main)",
 		"Hourly Distribution (00-23, UTC)",
 		"21:00",
 		"Day-of-Week Distribution",
@@ -481,6 +481,9 @@ func TestEndToEndStatsAndNormalizeWorkflow(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("default stats run failed (code %d): %s\n%s", code, statsOut.String(), statsErr.String())
 	}
+	if !strings.Contains(statsOut.String(), "git-timeline "+displayVersion()) {
+		t.Fatalf("expected version header in default stats output:\n%s", statsOut.String())
+	}
 	if !strings.Contains(statsOut.String(), "Hourly Distribution (00-23, UTC)") {
 		t.Fatalf("expected hourly distribution in default output:\n%s", statsOut.String())
 	}
@@ -514,6 +517,9 @@ func TestEndToEndStatsAndNormalizeWorkflow(t *testing.T) {
 	}
 	if gotHead := runGitCmd(t, repoDir, nil, "rev-parse", "HEAD"); gotHead != origHead {
 		t.Fatalf("dry-run modified HEAD: %s -> %s", origHead, gotHead)
+	}
+	if !strings.Contains(dryOut.String(), "git-timeline "+displayVersion()) {
+		t.Fatalf("expected version header in normalize output:\n%s", dryOut.String())
 	}
 	if !strings.Contains(dryOut.String(), "Planned changes (3 commit(s) across 1 day(s))") {
 		t.Fatalf("unexpected dry-run output:\n%s", dryOut.String())

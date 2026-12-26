@@ -3,7 +3,7 @@
 A fast, zero-dependency Go CLI for visualizing Git commit activity timelines in your terminal, with built-in timestamp normalization utilities.
 
 ```text
-git-timeline  my-project (main)
+git-timeline v0.1.0  my-project (main)
 Window: 2026-11-30 00:00 .. 2026-12-25 23:45 (4 ISO weeks) [UTC]   Author: you@example.com
 
 Summary

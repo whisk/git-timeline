@@ -12,8 +12,19 @@ import (
 	"time"
 )
 
-// version is set at build time via -ldflags "-X main.version=...".
-var version = "dev"
+// version can be overridden at build time via -ldflags "-X main.version=...".
+var version = "0.1.0"
+
+func displayVersion() string {
+	v := strings.TrimSpace(version)
+	if v == "" {
+		return "v0.1.0"
+	}
+	if !strings.HasPrefix(v, "v") {
+		return "v" + v
+	}
+	return v
+}
 
 type stringSliceFlag []string
 
@@ -89,7 +100,7 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer, nowFn func
 	fs.BoolVar(&opts.verbose, "v", false, "Alias for --verbose")
 
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, `git-timeline — commit activity timelines and timestamp utilities for Git
+		fmt.Fprintf(stderr, `git-timeline %s — commit activity timelines and timestamp utilities for Git
 
 Usage:
   git-timeline [flags]
@@ -98,7 +109,7 @@ By default, prints an ASCII timeline summary of commit activity on the current
 branch (hourly 00-23 distribution, day-of-week breakdown, and weekly trend).
 
 Flags:
-`)
+`, displayVersion())
 		fs.PrintDefaults()
 		fmt.Fprintf(stderr, `
 Examples:
@@ -125,7 +136,7 @@ Examples:
 	})
 
 	if opts.showVersion {
-		fmt.Fprintf(stdout, "git-timeline %s\n", version)
+		fmt.Fprintf(stdout, "git-timeline %s\n", displayVersion())
 		return 0
 	}
 
@@ -368,6 +379,7 @@ func runNormalize(opts cliOptions, sel selectionFilter, loc *time.Location, now 
 	plan := PlanSchedule(commits, cfg)
 
 	tzLabel, _ := now.Zone()
+	fmt.Fprintf(stdout, "git-timeline %s\n", displayVersion())
 	fmt.Fprintf(stdout, "Repo:   %s (branch: %s)\n", repo.Root, branchShort)
 	fmt.Fprintf(stdout, "Range:  %s [%s]\n", sel.windowDesc, tzLabel)
 	fmt.Fprintf(stdout, "Author: %s\n", sel.authorDesc)
