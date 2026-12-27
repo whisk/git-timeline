@@ -31,21 +31,21 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           targets=(
-            "linux amd64"
-            "linux arm64"
-            "darwin amd64"
-            "darwin arm64"
+            "linux amd64 Linux_x86_64"
+            "linux arm64 Linux_aarch64"
+            "darwin amd64 Darwin_x86_64"
+            "darwin arm64 Darwin_arm64"
           )
           for target in "${targets[@]}"; do
-            read -r goos goarch <<< "$target"
-            stage="dist/git-timeline_${VERSION}_${goos}_${goarch}"
+            read -r goos goarch label <<< "$target"
+            stage="dist/git-timeline_${label}"
             mkdir -p "$stage"
             CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
               go build -trimpath \
               -ldflags "-s -w -X main.version=${VERSION}" \
               -o "${stage}/git-timeline" .
             cp LICENSE README.md "$stage/"
-            tar -C "$stage" -czf "dist/git-timeline_${VERSION}_${goos}_${goarch}.tar.gz" \
+            tar -C "$stage" -czf "dist/git-timeline_${label}.tar.gz" \
               git-timeline LICENSE README.md
             rm -rf "$stage"
           done

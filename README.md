@@ -29,7 +29,13 @@ Requires `git` installed and available on your `PATH`.
 
 ### Pre-built binaries (Linux & macOS)
 
-Download the latest archive for your platform (`darwin_arm64` for macOS Apple Silicon, `darwin_amd64` for macOS Intel, `linux_amd64`, or `linux_arm64`) from [GitHub Releases](https://github.com/whisk/git-timeline/releases), extract `git-timeline`, and place it somewhere on your `PATH` (for example `~/.local/bin` or `/usr/local/bin`).
+Install the latest release into `~/.local/bin` in one command:
+
+```bash
+mkdir -p ~/.local/bin && curl -fsSL "https://github.com/whisk/git-timeline/releases/latest/download/git-timeline_$(uname -s)_$(uname -m).tar.gz" | tar -xz -C ~/.local/bin git-timeline
+```
+
+Or download an archive manually (`Darwin_arm64` for macOS Apple Silicon, `Darwin_x86_64` for macOS Intel, `Linux_x86_64`, or `Linux_aarch64`) from [GitHub Releases](https://github.com/whisk/git-timeline/releases), extract `git-timeline`, and place it somewhere on your `PATH`.
 
 ### With Go
 
